@@ -413,6 +413,55 @@ with tab3:
                                 format="%.3f", key="gr_td")
         if units_ok and gr_td >= ss.D:
             st.error("The probe must be narrower than the borehole.")
+        gr_moving = st.checkbox("Simulate the moving tool (logging speed)", value=True, key="gr_moving",
+                                help="Records the log as a moving tool does: counts per sample, Poisson noise, "
+                                     "dead time and the software filter. Post-processing of the Geant4 run, "
+                                     "so extra speeds cost nothing.")
+        gr_acq, gr_speeds = None, None
+        if gr_moving:
+            with st.expander("Logging (acquisition software)", expanded=True):
+                gr_speeds = parse_list(st.text_input("Logging speeds (m/min)", "9", key="gr_speeds",
+                                                     help="One or more, comma separated. Century 9012: "
+                                                          "9 m/min (30 ft/min) recommended."), "Logging speeds")
+                mode = st.radio("Sampling", ["Depth (winch encoder)", "Time"], key="gr_sampling",
+                                horizontal=True,
+                                help="Depth: a sample every depth step of cable (LAS STEP). "
+                                     "Time: a sample every sample interval.")
+                if mode == "Time":
+                    gr_dt = st.number_input("Sample interval (s)", min_value=0.01, max_value=10.0, value=0.1,
+                                            step=0.05, key="gr_dt")
+                    gr_dstep = 0.01
+                else:
+                    gr_dstep = st.number_input("Depth step (m)", min_value=0.001, max_value=0.5, value=0.01,
+                                               step=0.005, format="%.3f", key="gr_dstep")
+                    gr_dt = 0.1
+                filt = st.selectbox("Filter", ["None", "Running average", "Time constant (RC)"], key="gr_filter")
+                gr_nf, gr_cent, gr_tau = 10, False, 1.0
+                if filt == "Running average":
+                    gr_nf = st.number_input("Average over (samples)", min_value=1, max_value=500, value=10,
+                                            step=1, key="gr_nf")
+                    gr_cent = st.checkbox("Centred (post-processing; no depth shift)", value=False,
+                                          key="gr_cent")
+                elif filt == "Time constant (RC)":
+                    gr_tau = st.number_input("Time constant (s)", min_value=0.05, max_value=20.0, value=1.0,
+                                             step=0.1, key="gr_tau")
+                gr_dir = st.radio("Logging direction", ["Up", "Down"], key="gr_dir", horizontal=True)
+                gr_dead = st.number_input("Dead time (µs)", min_value=0.0, max_value=100.0, value=5.0, step=0.5,
+                                          key="gr_dead")
+                gr_dtc = st.checkbox("Software corrects the dead time", value=False, key="gr_dtc")
+                gr_bg = st.number_input("Background (counts/s)", min_value=0.0, max_value=1000.0, value=0.0,
+                                        step=1.0, key="gr_bg", help="Tool and cosmic counts, not from the formation")
+                gr_acq = dict(sampling="time" if mode == "Time" else "depth", sample_step=gr_dstep,
+                              sample_interval=gr_dt,
+                              filter={"None": "none", "Running average": "running_average",
+                                      "Time constant (RC)": "time_constant"}[filt],
+                              filter_samples=int(gr_nf), filter_centered=gr_cent, time_constant=gr_tau,
+                              direction=gr_dir.lower(), dead_time=gr_dead * 1e-6, dead_time_correction=gr_dtc,
+                              background_cps=gr_bg)
+                if gr_speeds:
+                    v = gr_speeds[0] / 60.0
+                    dz = gr_dstep if mode == "Depth (winch encoder)" else v * gr_dt
+                    st.caption(f"At {gr_speeds[0]:g} m/min: {dz * 100:.1f} cm and {dz / v:.3f} s per sample.")
     with t4:
         st.subheader("NMR (slim water-well probe)")
         nmr_f = parse_list(st.text_input("Frequencies (kHz), one shell each", "450, 310", key="nmr_f"),
@@ -525,7 +574,7 @@ def availability():
 def tool_styles(tools):
     """Colour per array / coil spacing, marker per EM frequency (the same in every plot)."""
     base = lambda t: t.split(", ")[0]
-    bases = list(dict.fromkeys(base(t) for t in tools if t != "Gamma ray"))
+    bases = list(dict.fromkeys(base(t) for t in tools if not t.startswith("Gamma ray")))
     cols = dict(zip(bases, plt.cm.tab10(np.arange(len(bases)) % 10)))
     freqs = list(dict.fromkeys(t.split(", ")[1] for t in tools if t.startswith("EM") and ", " in t))
     marks = dict(zip(freqs, ["o", "^", "s", "D", "v", "P"]))
@@ -546,7 +595,7 @@ def plot_logs(results, tbl, L, D):
     k = 1
     all_tools = list(dict.fromkeys(results["tool"]))
     tools = [t for t in all_tools if t.startswith(("ERT", "EM"))]
-    style = tool_styles([t for t in all_tools if t != "Gamma ray"])
+    style = tool_styles([t for t in all_tools if not t.startswith("Gamma ray")])
     step = lambda col: (np.repeat(tbl[col].values, 2),
                         -np.ravel([[t, b if i < len(tbl) - 1 else zmax]
                                    for i, (t, b) in enumerate(zip(tbl["top"], tbl["bottom"]))]))
@@ -582,6 +631,10 @@ def plot_logs(results, tbl, L, D):
             if case == "borehole":
                 ax.fill_betweenx(-d.depth, d.value - d.error, d.value + d.error, color=col, alpha=0.2, lw=0)
             ax.plot(d.value, -d.depth, ls=ls, color=col, lw=1.6, label=f"Gamma ray ({case})")
+        moving = [t for t in all_tools if t.startswith("Gamma ray @")]
+        for t, c in zip(moving, plt.cm.plasma(np.linspace(0.15, 0.8, max(len(moving), 1)))):
+            d = results[results.tool == t].sort_values("depth")
+            ax.plot(d.value, -d.depth, color=c, lw=0.8, alpha=0.85, label=t.replace("Gamma ray @", "logged at"))
         ax.plot(*step("api"), "k--", lw=2, label="true (16K+8U+4Th)")
         ax.set_xlim(left=0); ax.set_xlabel("Gamma ray (API)")
         ax.set_title("Gamma-ray log", fontsize=10)
@@ -698,11 +751,11 @@ with tab4:
     inputs = dict(units=tbl.round(6).to_dict("list"), L=ss.L, D=ss.D,
                   fill=[ss.bf_type, ss.bf_water, ss.bf_res, ss.bf_K, ss.bf_U, ss.bf_Th],
                   ert=[arr, ert_sp, ert_mn, ert_step, ert_tool_d], em=[em_sp, em_f, em_step],
-                  gr=[gr_step, gr_events, gr_cd, gr_cl, gr_td],
+                  gr=[gr_step, gr_events, gr_cd, gr_cl, gr_td, gr_speeds, gr_acq],
                   nmr=[nmr_f, nmr_td, nmr_md, nmr_br, nmr_ap, nmr_te, nmr_ne, nmr_noise, nmr_step, backfill_nmr()])
     key = json.dumps(inputs, sort_keys=True, default=str)
     bad_tools = (run_ert and not ert_sp) or (run_em and not (em_sp and em_f)) or (run_gr and gr_td >= ss.D) \
-        or (run_nmr and not nmr_ok)
+        or (run_nmr and not nmr_ok) or (run_gr and gr_moving and not gr_speeds)
     if st.button("▶ Run", type="primary", disabled=not (run_ert or run_em or run_gr or run_nmr) or bad_tools):
         from geometry_class.study import run_em as do_em, run_ert as do_ert, run_gamma as do_gr, run_nmr as do_nmr
         parts, spectra = [], None
@@ -719,7 +772,8 @@ with tab4:
                 if run_gr:
                     parts.append(do_gr(tbl, ss.L, ss.D,
                                        dict(material=backfill_material(), K=ss.bf_K, U=ss.bf_U, Th=ss.bf_Th),
-                                       gr_step, gr_events, gr_cd, gr_cl, gr_td, progress=st.write))
+                                       gr_step, gr_events, gr_cd, gr_cl, gr_td, progress=st.write,
+                                       speeds=gr_speeds if gr_moving else None, acquisition=gr_acq))
                 if run_ert:
                     slots, n_slots = ert_slots()
                     if not slots.acquire(blocking=False):

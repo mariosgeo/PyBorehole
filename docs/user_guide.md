@@ -440,6 +440,37 @@ About 80 % of the gamma-ray signal comes from within 30 cm of the crystal centre
 - **Hole size and tool position**: bigger holes and centred tools have larger effects. Only a centred tool is modelled.
 - **Water resistivity does not matter.** Salt changes resistivity a hundredfold but density by only a few percent. In a 0.2 m hole in sand, fresh water and seawater (35 g/kg NaCl) both give 0.767 ± 0.006 of the no-hole count rate. A **KCl** brine is different because potassium is radioactive: 5 % KCl (2.6 % K) gives 0.920, i.e. 20 % more than fresh water.
 
+### Logging speed and acquisition settings
+
+`run()` gives the count rate of a tool **standing still** at each station. A real log is recorded by a moving tool, and the acquisition software cuts the counts into samples. `log_at_speed` ([`geometry_class/gamma_logging.py`](../geometry_class/gamma_logging.py)) turns the stationary log into such a recorded log. It adds no transport physics, so one Geant4 run serves every speed and every setting:
+
+```python
+from geometry_class.gamma_logging import Acquisition, log_at_speed, logging_speed_study
+
+static = gr.run()                                   # stationary log, borehole included
+acq = Acquisition(speed=9, sampling="depth", sample_step=0.01,
+                  filter="time_constant", time_constant=1.0, direction="up")
+log = log_at_speed(static, acq, cps_per_api=gr.calibrate()["cps_per_api"])
+study = logging_speed_study(static, [3, 9, 18], acq)   # one log per speed, column "speed"
+```
+
+For each sample the tool moves `dz` while counting for `dt = dz / v`. The expected counts are the stationary count rate integrated along that path. Background is added, then dead-time losses (non-paralysable), then a Poisson draw for the counting statistics. The software's dead-time correction and filter are applied last, in recording order.
+
+| `Acquisition` setting | Meaning | Default |
+|---|---|---|
+| `speed` | Logging speed (m/min) | 9 |
+| `sampling` | `"depth"`: a sample every `sample_step` of cable (winch encoder, LAS `STEP`); `"time"`: a sample every `sample_interval` | `"depth"` |
+| `sample_step`, `sample_interval` | Depth step (m) / sample time (s) | 0.01 m / 0.1 s |
+| `filter` | `"none"`, `"running_average"` (`filter_samples`, `filter_centered`) or `"time_constant"` (`time_constant`, s) | `"none"` |
+| `direction` | `"up"` or `"down"`: a trailing or RC filter shifts the log in this direction by about speed × delay | `"up"` |
+| `dead_time`, `dead_time_correction` | Dead time (s), and whether the software corrects for it | 5 µs, off |
+| `background_cps` | Tool and cosmic counts/s | 0 |
+| `counting_noise` | `False` gives the expected log: motion and filter only | `True` |
+
+Output columns: `depth` (crystal centre when the sample closes), `time`, `expected_counts`, `counts`, `cps_raw`, `cps` (filtered), `cps_err`, `GR_api`, `GR_err`, `GR_static` (stationary log, no noise) and `GR_true`.
+
+Whatever the sampling mode, the counts per metre of hole are the count rate × 60 / speed (speed in m/min). Doubling the speed raises the noise by √2 at the same depth resolution. The noise level depends on the **absolute** count rate, so the crystal size of the real tool matters. For example, the Century 9012 has a 22 × 102 mm crystal in a 41 mm probe. In `study.run_gamma` and the app (Tools tab, *Logging (acquisition software)*), the recorded logs appear as `Gamma ray @ <v> m/min` in the borehole case.
+
 ---
 
 ## 10. NMR simulator: `NMRGeometry`

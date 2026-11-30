@@ -112,9 +112,15 @@ def run_em(units: pd.DataFrame, borehole_length: float, borehole_diameter: float
 def run_gamma(units: pd.DataFrame, borehole_length: float, borehole_diameter: float,
               backfill: dict, measuring_spacing: float = 0.1, events: int = 150_000,
               crystal_diameter: float = 0.038, crystal_length: float = 0.102,
-              tool_diameter: float = 0.050, progress=None) -> pd.DataFrame:
+              tool_diameter: float = 0.050, progress=None,
+              speeds: Optional[Sequence[float]] = None, acquisition=None) -> pd.DataFrame:
     """Natural gamma ray (Geant4). ``units`` needs columns gamma_material, K, U,
-    Th and density; ``backfill`` is a dict (material, K, U, Th[, density])."""
+    Th and density; ``backfill`` is a dict (material, K, U, Th[, density]).
+
+    ``speeds`` (m/min): also return the log recorded by a moving tool at each
+    speed, in the borehole, as tool "Gamma ray @ <v> m/min" (see
+    ``gamma_logging.log_at_speed``); ``acquisition`` is an ``Acquisition`` or
+    dict with the logging-software settings (sampling, filter, dead time, ...)."""
     from .gamma_geometry import GammaGeometry, GammaMedium
     say = progress or (lambda msg: None)
     u = units.sort_values("top")
@@ -133,6 +139,13 @@ def run_gamma(units: pd.DataFrame, borehole_length: float, borehole_diameter: fl
         out.append(pd.DataFrame({"tool": "Gamma ray", "depth": log["depth"], "value": log["GR_api"],
                                  "error": log["GR_err"], "K": log["K_app"], "U": log["U_app"],
                                  "Th": log["Th_app"], "case": case}))
+    if speeds:
+        from .gamma_logging import logging_speed_study
+        say("Gamma ray: logging at " + ", ".join(f"{v:g}" for v in speeds) + " m/min")
+        moving = logging_speed_study(log, speeds, acquisition, cps_per_api=gr.calibrate(verbose=False)["cps_per_api"])
+        out.append(pd.DataFrame({"tool": [f"Gamma ray @ {v:g} m/min" for v in moving["speed"]],
+                                 "depth": moving["depth"], "value": moving["GR_api"],
+                                 "error": moving["GR_err"], "case": "borehole"}))
     return pd.concat(out, ignore_index=True)
 
 
